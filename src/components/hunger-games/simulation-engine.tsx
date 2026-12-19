@@ -6,7 +6,7 @@ import { DEFAULT_OBJECTS, DEFAULT_CONFIG, eventKeys } from "@/lib/game-types";
 import { TributeCard } from "./tribute-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Play, SkipForward, RotateCcw, Trophy, Sun, Moon, Utensils, Copy, Skull, ArrowRight, FastForward, Eye } from "lucide-react";
+import { Play, SkipForward, RotateCcw, Trophy, Sun, Moon, Utensils, Copy, Skull, ArrowRight, FastForward, Eye, Maximize2, Minimize2 } from "lucide-react";
 import { useAppearance } from "@/context/appearance-context";
 import { withBase } from "@/lib/base-path";
 import { playSound } from "@/lib/sounds";
@@ -59,6 +59,9 @@ export function SimulationEngine({
   const eventListRef = useRef<HTMLDivElement>(null);
   const autoPlayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealedEventCountRef = useRef(0);
+  const arenaRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fatalPulseId, setFatalPulseId] = useState(0);
 
   // Scroll to bottom of event list when new events are added
   useEffect(() => {
@@ -66,6 +69,14 @@ export function SimulationEngine({
       eventListRef.current.scrollTop = eventListRef.current.scrollHeight;
     }
   }, [gameState.currentStep, gameState.pendingEvents]);
+
+  useEffect(() => {
+    const updateFullscreen = () => {
+      setIsFullscreen(document.fullscreenElement === arenaRef.current);
+    };
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
 
   useEffect(() => {
     if (
@@ -79,6 +90,9 @@ export function SimulationEngine({
       revealedEventCountRef.current,
       gameState.currentStep
     );
+    const fatalPhraseCount = newlyRevealed.filter((event) => event.deaths.length > 0).length;
+    if (fatalPhraseCount > 0) setFatalPulseId((id) => id + fatalPhraseCount);
+
     for (const event of newlyRevealed) {
       for (let i = 0; i < event.deaths.length; i++) {
         playSound("death", soundOn, soundVolume);
@@ -622,6 +636,72 @@ export function SimulationEngine({
   const isSimulating = gameState.isRunning && gameState.currentPhase !== "summary" && gameState.currentPhase !== "finished";
   const showSummaryGrid = gameState.currentPhase === "summary" || gameState.currentPhase === "finished" || gameState.currentPhase === "setup";
 
+  const toggleFullscreen = async () => {
+    const arena = arenaRef.current;
+    if (!arena) return;
+    if (!document.fullscreenEnabled) {
+      alert("Lo schermo intero non è supportato da questo browser.");
+      return;
+    }
+
+    try {
+      if (document.fullscreenElement === arena) {
+        await document.exitFullscreen();
+      } else {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        await arena.requestFullscreen();
+      }
+    } catch (error) {
+      console.error("Impossibile attivare lo schermo intero:", error);
+      alert("Impossibile attivare lo schermo intero.");
+    }
+  };
+
+  useEffect(() => {
+    const handleAdvanceKey = (event: KeyboardEvent) => {
+      if (
+        event.code !== (config.advanceKeyCode ?? "Space") ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey
+      ) {
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']"))
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      if (gameState.currentPhase === "setup") {
+        startSimulation();
+      } else if (isSimulating) {
+        if (gameState.currentStep < gameState.pendingEvents.length) handleNextEvent();
+        else finalizePhase();
+      } else if (gameState.currentPhase === "summary") {
+        nextPhase();
+      }
+    };
+
+    window.addEventListener("keydown", handleAdvanceKey);
+    return () => window.removeEventListener("keydown", handleAdvanceKey);
+  }, [
+    config.advanceKeyCode,
+    gameState.currentPhase,
+    gameState.currentStep,
+    gameState.pendingEvents.length,
+    isSimulating,
+    startSimulation,
+    handleNextEvent,
+    finalizePhase,
+    nextPhase,
+  ]);
+
   const getPhaseBackgroundImage = () => {
     const images = config.phaseImages || DEFAULT_CONFIG.phaseImages;
     if (!images) return null;
@@ -646,7 +726,12 @@ export function SimulationEngine({
   const bgImage = getPhaseBackgroundImage();
 
   return (
-    <Card className="card-game relative min-h-[calc(100vh-14rem)] flex flex-col overflow-hidden isolate">
+    <Card
+      ref={arenaRef}
+      className={`card-game relative min-h-[calc(100vh-14rem)] flex flex-col overflow-hidden isolate ${
+        isFullscreen ? "h-screen min-h-screen w-screen rounded-none" : ""
+      }`}
+    >
       {/* Dynamic Background Layer */}
       {bgImage && (
         <>
@@ -665,7 +750,29 @@ export function SimulationEngine({
         </>
       )}
 
+      {fatalPulseId > 0 && (
+        <div
+          key={fatalPulseId}
+          aria-hidden="true"
+          className="fatal-red-pulse pointer-events-none absolute inset-0 z-30 bg-red-600/40"
+        />
+      )}
+
       <style jsx global>{`
+        @keyframes fatal-red-pulse {
+          0%, 100% { opacity: 0; }
+          30% { opacity: 0.9; }
+          65% { opacity: 0.2; }
+        }
+        .fatal-red-pulse {
+          animation: fatal-red-pulse 650ms ease-out 1;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .fatal-red-pulse {
+            animation: none;
+            opacity: 0;
+          }
+        }
         @keyframes shake {
           0%, 100% { transform: translateX(0); }
           10%, 30%, 50%, 70%, 90% { transform: translateX(-4px); }
@@ -682,17 +789,32 @@ export function SimulationEngine({
             <Trophy className="text-primary" />
             <span className="gold-text">Arena</span>
           </div>
-          {gameState.isRunning && (
-            <div className={getPhaseBadgeClass()}>
-              <PhaseIcon />
-              <span className="ml-2">
-                {gameState.currentPhase === "day" && `Giorno ${gameState.currentPhaseNumber}`}
-                {gameState.currentPhase === "night" && `Notte ${gameState.currentPhaseNumber}`}
-                {gameState.currentPhase === "feast" && "Banchetto"}
-                {gameState.currentPhase === "summary" && "Riepilogo"}
+          <div className="flex items-center gap-2">
+            {gameState.isRunning && (
+              <div className={getPhaseBadgeClass()}>
+                <PhaseIcon />
+                <span className="ml-2">
+                  {gameState.currentPhase === "day" && `Giorno ${gameState.currentPhaseNumber}`}
+                  {gameState.currentPhase === "night" && `Notte ${gameState.currentPhaseNumber}`}
+                  {gameState.currentPhase === "feast" && "Banchetto"}
+                  {gameState.currentPhase === "summary" && "Riepilogo"}
+                </span>
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void toggleFullscreen()}
+              aria-label={isFullscreen ? "Esci da schermo intero" : "Mostra arena a schermo intero"}
+              title={isFullscreen ? "Esci da schermo intero" : "Schermo intero"}
+            >
+              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              <span className="hidden sm:inline">
+                {isFullscreen ? "Esci da schermo intero" : "Schermo intero"}
               </span>
-            </div>
-          )}
+            </Button>
+          </div>
         </CardTitle>
       </CardHeader>
       

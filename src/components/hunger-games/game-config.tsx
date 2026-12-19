@@ -7,11 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
-import { Settings, Trash2, Image as ImageIcon, RotateCcw, Upload, X, Volume2 } from "lucide-react";
+import { Settings, Trash2, Image as ImageIcon, RotateCcw, Upload, X, Volume2, Keyboard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_CONFIG } from "@/lib/game-types";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { withBase } from "@/lib/base-path";
 import { playSound } from "@/lib/sounds";
 
@@ -25,10 +25,35 @@ export function GameConfigPanel({ config, onConfigChange, onFullReset }: GameCon
   const dayInputRef = useRef<HTMLInputElement>(null);
   const nightInputRef = useRef<HTMLInputElement>(null);
   const feastInputRef = useRef<HTMLInputElement>(null);
+  const [listeningForAdvanceKey, setListeningForAdvanceKey] = useState(false);
 
   const update = (partial: Partial<GameConfig>) => {
     onConfigChange({ ...config, ...partial });
   };
+
+  useEffect(() => {
+    if (!listeningForAdvanceKey) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === "Escape") {
+        setListeningForAdvanceKey(false);
+        return;
+      }
+      onConfigChange({ ...config, advanceKeyCode: event.code });
+      setListeningForAdvanceKey(false);
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [listeningForAdvanceKey, config, onConfigChange]);
+
+  const advanceKeyCode = config.advanceKeyCode ?? DEFAULT_CONFIG.advanceKeyCode ?? "Space";
+  const advanceKeyLabel = advanceKeyCode === "Space"
+    ? "Spazio"
+    : advanceKeyCode.replace(/^Key/, "").replace(/^Digit/, "");
 
   const handleImageUpload = async (file: File, phase: 'day' | 'night' | 'feast') => {
     if (!file) return;
@@ -211,6 +236,30 @@ export function GameConfigPanel({ config, onConfigChange, onFullReset }: GameCon
                 step={250}
               />
             </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-secondary/30 p-4">
+            <div>
+              <Label className="text-sm font-medium">Tasto per avanzare</Label>
+              <p className="text-xs text-muted-foreground">
+                Avvia, mostra gli eventi; dopo l&apos;ultimo apre il riepilogo e poi la fase successiva.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setListeningForAdvanceKey((listening) => !listening)}
+              aria-pressed={listeningForAdvanceKey}
+              className="shrink-0"
+            >
+              <Keyboard size={16} />
+              {listeningForAdvanceKey ? "Premi un tasto…" : advanceKeyLabel}
+            </Button>
+          </div>
+          {listeningForAdvanceKey && (
+            <p role="status" className="text-center text-xs text-muted-foreground">
+              Premi il tasto da assegnare. Premi Esc per annullare.
+            </p>
           )}
 
           <div className="space-y-4 rounded-lg bg-secondary/30 p-4">

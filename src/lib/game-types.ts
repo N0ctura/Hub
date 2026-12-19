@@ -32,6 +32,7 @@ export interface GameConfig {
   phraseCooldown?: number;
   soundEnabled?: boolean;
   soundVolume?: number;
+  advanceKeyCode?: string;
   phaseImages?: {
     day: string;
     night: string;
@@ -78,6 +79,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   soundEnabled: true,
   soundVolume: 0.5,
   phraseCooldown: 3,
+  advanceKeyCode: "Space",
   phaseImages: {
     day: "/images/giorno.webp",
     night: "/images/notte.webp",

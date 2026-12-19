@@ -9,7 +9,7 @@ import { TributeCard } from "./tribute-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { UserPlus, Trash2, RotateCcw, Upload, Users, FolderUp } from "lucide-react";
+import { UserPlus, Trash2, RotateCcw, Upload, Users, FolderUp, Shuffle } from "lucide-react";
 
 interface TributeManagerProps {
   tributes: Tribute[];
@@ -140,6 +140,21 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
 
   const resetTributes = () => {
     onTributesChange([]);
+  };
+
+  const randomizeTributes = () => {
+    const shuffled = [...tributes];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    onTributesChange(
+      shuffled.map((tribute, index) => {
+        const district = Math.floor(index / 2) + 1;
+        return { ...tribute, district, clan: `district-${district}` };
+      })
+    );
   };
 
   const aliveTributes = tributes.filter((t) => t.isAlive);
@@ -288,6 +303,14 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
         {/* Action Buttons */}
         {tributes.length > 0 && (
           <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={randomizeTributes}
+              disabled={!!importProgress || tributes.length < 2}
+            >
+              <Shuffle size={18} className="mr-1" />
+              Randomizza tributi
+            </Button>
             <Button variant="destructive" onClick={resetTributes} disabled={!!importProgress}>
               <RotateCcw size={18} className="mr-1" />
               Resetta Tutti

@@ -58,6 +58,7 @@ export function SimulationEngine({
 
   const eventListRef = useRef<HTMLDivElement>(null);
   const autoPlayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealedEventCountRef = useRef(0);
 
   // Scroll to bottom of event list when new events are added
   useEffect(() => {
@@ -65,6 +66,26 @@ export function SimulationEngine({
       eventListRef.current.scrollTop = eventListRef.current.scrollHeight;
     }
   }, [gameState.currentStep, gameState.pendingEvents]);
+
+  useEffect(() => {
+    if (
+      gameState.currentStep < revealedEventCountRef.current ||
+      gameState.pendingEvents.length < revealedEventCountRef.current
+    ) {
+      revealedEventCountRef.current = gameState.currentStep;
+    }
+
+    const newlyRevealed = gameState.pendingEvents.slice(
+      revealedEventCountRef.current,
+      gameState.currentStep
+    );
+    for (const event of newlyRevealed) {
+      for (let i = 0; i < event.deaths.length; i++) {
+        playSound("death", soundOn, soundVolume);
+      }
+    }
+    revealedEventCountRef.current = gameState.currentStep;
+  }, [gameState.currentStep, gameState.pendingEvents, soundOn, soundVolume]);
 
   const aliveTributes = tributes.filter((t) => t.isAlive);
 
@@ -391,7 +412,7 @@ export function SimulationEngine({
       return newT;
     });
 
-    sfx(event.deaths.length > 0 ? "death" : "click");
+    if (event.deaths.length === 0) sfx("click");
     onTributesChange(updatedTributes);
     setGameState(prev => ({
       ...prev,
@@ -414,10 +435,10 @@ export function SimulationEngine({
       });
     }
 
-    const anyDeath = gameState.pendingEvents
+    const hasDeaths = gameState.pendingEvents
       .slice(gameState.currentStep)
-      .some((e) => e.deaths.length > 0);
-    sfx(anyDeath ? "death" : "click");
+      .some((event) => event.deaths.length > 0);
+    if (!hasDeaths) sfx("click");
     onTributesChange(updatedTributes);
     setGameState(prev => ({
       ...prev,
@@ -467,7 +488,7 @@ export function SimulationEngine({
       pendingEvents: [],
       currentStep: 0,
     });
-    sfx("day");
+    sfx("start");
     // Trigger first phase immediately
     setTimeout(() => preparePhase("day"), 0);
   };

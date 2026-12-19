@@ -1,12 +1,75 @@
-// Effetti sonori sintetizzati con la Web Audio API: nessun file audio da
-// caricare, quindi niente problemi di percorsi su GitHub Pages.
+// Gli effetti sintetici usano la Web Audio API; cannone e avvio usano audio locali.
 // I browser bloccano l'audio finché l'utente non interagisce con la pagina:
 // l'AudioContext viene creato (e "svegliato") alla prima chiamata, che avviene
 // sempre dentro un click su un pulsante.
 
-type SoundName = "click" | "death" | "day" | "night" | "feast" | "victory";
+import { withBase } from "@/lib/base-path";
+
+type SoundName = "click" | "death" | "start" | "day" | "night" | "feast" | "victory";
 
 let ctx: AudioContext | null = null;
+let cannonAudio: HTMLAudioElement | null = null;
+let startAudio: HTMLAudioElement | null = null;
+let cannonQueue = 0;
+let cannonActive = false;
+let cannonVolume = 0.5;
+
+const clampVolume = (volume: number) => Math.min(1, Math.max(0, volume));
+
+function playCannon(volume: number) {
+  if (typeof window === "undefined") return;
+  cannonVolume = clampVolume(volume);
+
+  if (!cannonAudio) {
+    cannonAudio = new Audio(withBase("/audio/dead-cannon.mp3"));
+    cannonAudio.addEventListener("ended", () => {
+      if (cannonQueue > 0) {
+        cannonQueue -= 1;
+        startCannon();
+      } else {
+        cannonActive = false;
+      }
+    });
+    cannonAudio.addEventListener("error", () => {
+      console.error("Impossibile caricare l'audio del cannone.");
+      cannonActive = false;
+      cannonQueue = 0;
+    });
+  }
+
+  if (cannonActive) {
+    cannonQueue += 1;
+    return;
+  }
+  startCannon();
+}
+
+function startCannon() {
+  if (!cannonAudio) return;
+  cannonActive = true;
+  cannonAudio.volume = cannonVolume;
+  cannonAudio.currentTime = 0;
+  void cannonAudio.play().catch((error: unknown) => {
+    console.error("Impossibile riprodurre l'audio del cannone:", error);
+    cannonActive = false;
+    cannonQueue = 0;
+  });
+}
+
+function playStartAudio(volume: number) {
+  if (typeof window === "undefined") return;
+  if (!startAudio) {
+    startAudio = new Audio(withBase("/audio/inizio.mp3"));
+    startAudio.addEventListener("error", () => {
+      console.error("Impossibile caricare l'audio di avvio.");
+    });
+  }
+  startAudio.volume = clampVolume(volume);
+  startAudio.currentTime = 0;
+  void startAudio.play().catch((error: unknown) => {
+    console.error("Impossibile riprodurre l'audio di avvio:", error);
+  });
+}
 
 function getCtx(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -71,19 +134,24 @@ function noise(c: AudioContext, out: AudioNode, start: number, duration: number,
 
 export function playSound(name: SoundName, enabled = true, volume = 0.5) {
   if (!enabled || volume <= 0) return;
+  if (name === "death") {
+    playCannon(volume);
+    return;
+  }
+  if (name === "start") {
+    playStartAudio(volume);
+    return;
+  }
+
   const c = getCtx();
   if (!c) return;
   const master = c.createGain();
-  master.gain.value = Math.min(1, Math.max(0, volume));
+  master.gain.value = clampVolume(volume);
   master.connect(c.destination);
 
   switch (name) {
     case "click":
       tone(c, master, { freq: 520, duration: 0.07, type: "triangle", gain: 0.25 });
-      break;
-    case "death": // colpo di cannone
-      tone(c, master, { freq: 110, slideTo: 38, duration: 0.7, type: "sine", gain: 0.9 });
-      noise(c, master, 0, 0.5, 0.6);
       break;
     case "day": // arpeggio luminoso
       [523, 659, 784, 1047].forEach((f, i) =>

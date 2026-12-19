@@ -59,6 +59,7 @@ export function SimulationEngine({
   const eventListRef = useRef<HTMLDivElement>(null);
   const autoPlayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealedEventCountRef = useRef(0);
+  const simulationStartedRef = useRef(false);
   const arenaRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fatalPulseId, setFatalPulseId] = useState(0);
@@ -487,7 +488,8 @@ export function SimulationEngine({
   };
 
   const startSimulation = () => {
-    if (tributes.length < 2 || events.length === 0) return;
+    if (simulationStartedRef.current || tributes.length < 2 || events.length === 0) return;
+    simulationStartedRef.current = true;
     const resetTributes = tributes.map((t) => ({ ...t, isAlive: true, kills: 0 }));
     onTributesChange(resetTributes);
     setGameState({
@@ -534,6 +536,7 @@ export function SimulationEngine({
 
   const resetSimulation = () => {
     if (autoPlayRef.current) clearTimeout(autoPlayRef.current);
+    simulationStartedRef.current = false;
     const resetTributes = tributes.map((t) => ({ ...t, isAlive: true, kills: 0 }));
     onTributesChange(resetTributes);
     setGameState({
@@ -754,18 +757,19 @@ export function SimulationEngine({
         <div
           key={fatalPulseId}
           aria-hidden="true"
-          className="fatal-red-pulse pointer-events-none absolute inset-0 z-30 bg-red-600/40"
+          className="fatal-red-pulse pointer-events-none absolute inset-0 z-30 bg-red-600/30"
         />
       )}
 
       <style jsx global>{`
         @keyframes fatal-red-pulse {
           0%, 100% { opacity: 0; }
-          30% { opacity: 0.9; }
-          65% { opacity: 0.2; }
+          40% { opacity: 0.38; }
+          70% { opacity: 0.12; }
         }
         .fatal-red-pulse {
-          animation: fatal-red-pulse 650ms ease-out 1;
+          opacity: 0;
+          animation: fatal-red-pulse 900ms ease-in-out 1;
         }
         @media (prefers-reduced-motion: reduce) {
           .fatal-red-pulse {
@@ -783,7 +787,7 @@ export function SimulationEngine({
         }
       `}</style>
 
-      <CardHeader className="py-3">
+      <CardHeader className="relative z-10 py-3">
         <CardTitle className="flex flex-wrap items-center justify-between gap-2 font-serif">
           <div className="flex items-center gap-2">
             <Trophy className="text-primary" />

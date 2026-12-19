@@ -2,14 +2,14 @@
 
 import React from "react"
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { Tribute } from "@/lib/game-types";
 import { compressImage } from "@/lib/image-utils";
 import { TributeCard } from "./tribute-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { UserPlus, Trash2, RotateCcw, Upload, Users } from "lucide-react";
+import { UserPlus, Trash2, RotateCcw, Upload, Users, FolderUp } from "lucide-react";
 
 interface TributeManagerProps {
   tributes: Tribute[];
@@ -19,7 +19,13 @@ interface TributeManagerProps {
 export function TributeManager({ tributes, onTributesChange }: TributeManagerProps) {
   const [newName, setNewName] = useState("");
   const [newImage, setNewImage] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    folderInputRef.current?.setAttribute("webkitdirectory", "");
+  }, []);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -28,6 +34,59 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
       setNewImage(await compressImage(file, 256, 0.8));
     } catch {
       alert("Impossibile leggere questa immagine.");
+    }
+  };
+
+  const handleFolderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = "";
+
+    const imageFiles = files
+      .filter((file) => file.type.startsWith("image/"))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+
+    if (imageFiles.length === 0) {
+      alert("La cartella selezionata non contiene immagini supportate.");
+      return;
+    }
+
+    const imported: Tribute[] = [];
+    let failed = 0;
+    setImportProgress(`Importazione 0/${imageFiles.length}...`);
+
+    for (const [index, file] of imageFiles.entries()) {
+      const name = file.name.replace(/\.[^.]+$/, "").trim();
+      if (!name) {
+        failed += 1;
+        setImportProgress(`Importazione ${index + 1}/${imageFiles.length}...`);
+        continue;
+      }
+
+      try {
+        const district = Math.floor((tributes.length + imported.length) / 2) + 1;
+        imported.push({
+          id: crypto.randomUUID(),
+          name,
+          image: await compressImage(file, 256, 0.8),
+          isAlive: true,
+          kills: 0,
+          district,
+          clan: `district-${district}`,
+        });
+      } catch {
+        failed += 1;
+      }
+
+      setImportProgress(`Importazione ${index + 1}/${imageFiles.length}...`);
+    }
+
+    if (imported.length > 0) onTributesChange([...tributes, ...imported]);
+    setImportProgress("");
+
+    if (failed > 0) {
+      alert(`Importate ${imported.length} immagini; ${failed} non sono state lette.`);
+    } else {
+      alert(`Importati ${imported.length} tributi dalla cartella.`);
     }
   };
 
@@ -107,6 +166,7 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
               onKeyDown={(e) => e.key === "Enter" && addTribute()}
               className="input-game"
               maxLength={30}
+              disabled={!!importProgress}
             />
           </div>
           <div className="flex gap-2">
@@ -117,23 +177,51 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
               onChange={handleImageUpload}
               className="hidden"
               id="tribute-image"
+              disabled={!!importProgress}
             />
             <Button
               variant="outline"
               onClick={() => fileInputRef.current?.click()}
               className="relative"
+              disabled={!!importProgress}
             >
               <Upload size={18} />
               {newImage && (
                 <div className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-primary" />
               )}
             </Button>
-            <Button onClick={addTribute} className="btn-gold">
+            <Button onClick={addTribute} className="btn-gold" disabled={!!importProgress}>
               <UserPlus size={18} className="mr-1" />
               Aggiungi
             </Button>
           </div>
         </div>
+
+        <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+          <input
+            ref={folderInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleFolderUpload}
+            className="hidden"
+            disabled={!!importProgress}
+          />
+          <Button
+            variant="outline"
+            onClick={() => folderInputRef.current?.click()}
+            disabled={!!importProgress}
+          >
+            <FolderUp size={18} />
+            Importa cartella di foto
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Il nome del tributo viene preso dal nome del file; i tributi vengono aggiunti a quelli già presenti.
+          </span>
+        </div>
+        {importProgress && (
+          <p role="status" className="text-sm text-muted-foreground">{importProgress}</p>
+        )}
 
         {/* Image Preview */}
         {newImage && (
@@ -181,7 +269,7 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
                       key={tribute.id}
                       tribute={tribute}
                       size="md"
-                      onRemove={() => removeTribute(tribute.id)}
+                      onRemove={importProgress ? undefined : () => removeTribute(tribute.id)}
                       showKills
                     />
                   ))}
@@ -200,7 +288,7 @@ export function TributeManager({ tributes, onTributesChange }: TributeManagerPro
         {/* Action Buttons */}
         {tributes.length > 0 && (
           <div className="flex justify-end gap-2">
-            <Button variant="destructive" onClick={resetTributes}>
+            <Button variant="destructive" onClick={resetTributes} disabled={!!importProgress}>
               <RotateCcw size={18} className="mr-1" />
               Resetta Tutti
             </Button>

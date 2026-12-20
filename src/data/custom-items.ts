@@ -45,7 +45,6 @@ export const DEFAULT_AVATAR: Record<string, string> = {
   bodyPaintId: "37K",
   eyesId: "RV4",
   hairId: "mZ9",
-  shirtId: "custom-rok-shirt",
   maskId: "ZFf",
   mouthId: "6TH",
 };

@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
 import {
+  Archive,
   Download,
   Eye,
   EyeOff,
   Home,
   ImagePlus,
+  Info,
   RefreshCw,
   Search,
   LayoutGrid,
@@ -24,6 +26,7 @@ import {
   TYPE_LABELS,
   WOV_SLOTS,
   createSharedAvatar,
+  eventLabel,
   fetchWovCatalog,
   resolvePackSlots,
   type WovAvatarItem,
@@ -62,11 +65,15 @@ interface Category {
   type?: WovItemType;
   isBodyPaint?: boolean;
   isSkinPack?: boolean;
+  isSaved?: boolean;
+  isOrigin?: boolean;
   second?: boolean;
 }
 
 const CATEGORIES: Category[] = [
   { key: "pack", icon: "inventory_tab_pack.png", isSkinPack: true },
+  { key: "saved", icon: "", isSaved: true },
+  { key: "origin", icon: "", isOrigin: true },
   { key: "hat", icon: "inventory_tab_hats.png", slotKey: "hatId", type: "HAT" },
   { key: "hat2", icon: "inventory_tab_hats_2.png", slotKey: "hatId2", type: "HAT", second: true },
   { key: "hair", icon: "inventory_tab_hair.png", slotKey: "hairId", type: "HAIR" },
@@ -106,24 +113,38 @@ const ITEM_TYPES: WovItemType[] = [
   "GRAVESTONE",
 ];
 
+const AVATAR_DEFAULTS_MIGRATION_KEY = "wov_avatar_defaults_migrated";
+const LEGACY_DEFAULT_SHIRT_ID = "custom-rok-shirt";
+
 function usePersisted<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(initial);
+  const latest = useRef(value);
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(key);
-      if (raw !== null) setValue(JSON.parse(raw) as T);
-    } catch {
-      // ignore
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as T;
+        latest.current = parsed;
+        setValue(parsed);
+      }
+    } catch (error) {
+      console.error(`Errore nel leggere "${key}" dal salvataggio locale:`, error);
     }
   }, [key]);
 
-  const update = (v: T) => {
-    setValue(v);
+  const update = (nextValue: T | ((previous: T) => T)) => {
+    const next =
+      typeof nextValue === "function"
+        ? (nextValue as (previous: T) => T)(latest.current)
+        : nextValue;
+    latest.current = next;
+    setValue(next);
     try {
-      window.localStorage.setItem(key, JSON.stringify(v));
-    } catch {
-      // ignore
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch (error) {
+      console.error(`Errore nel salvare "${key}" in locale:`, error);
+      window.dispatchEvent(new CustomEvent("ceh-storage-full", { detail: key }));
     }
   };
 
@@ -131,6 +152,12 @@ function usePersisted<T>(key: string, initial: T) {
 }
 
 type AnyItem = WovAvatarItem | WovBodyPaint;
+
+interface RemovedAvatarItem {
+  id: string;
+  slotKey: string;
+  savedAt: number;
+}
 
 function itemTitle(item: AnyItem) {
   return item.title?.trim() || item.id;
@@ -143,6 +170,8 @@ function itemRarity(item: AnyItem) {
 export default function WolvesvillePage() {
   const [tab, setTab] = useState<"avatar" | "items">("avatar");
   const [cat, setCat] = useState("hat");
+  const [selectedProvenanceSlot, setSelectedProvenanceSlot] = useState<string | null>(null);
+  const [selectedProvenancePack, setSelectedProvenancePack] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [selectedOrigin, setSelectedOrigin] = useState<string | null>(null);
@@ -156,7 +185,11 @@ export default function WolvesvillePage() {
   const [skinPacks, setSkinPacks] = useState<WovSkinPack[]>([]);
   const [tags, setTags] = useState<Record<string, string[]>>({});
   const [colorIndex, setColorIndex] = useState<Record<string, string[]>>({});
-  const [slots, setSlots] = useState<WovAvatarSlots>({});
+  const [slots, setSlots] = usePersisted<WovAvatarSlots>("wov_avatar_slots", {});
+  const [recentItems, setRecentItems] = usePersisted<RemovedAvatarItem[]>(
+    "wov_recent_items",
+    [],
+  );
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -181,6 +214,8 @@ export default function WolvesvillePage() {
   const [naturals, setNaturals] = useState<Record<string, NaturalSize>>({});
   const [downloading, setDownloading] = useState(false);
   const apiKey = process.env.NEXT_PUBLIC_WOV_API_KEY?.trim() ?? "";
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
 
   const setCalibration = useCallback((next: AvatarCalibration) => {
     setCalibrationState(next);
@@ -199,6 +234,13 @@ export default function WolvesvillePage() {
     } catch {
       /* ignore */
     }
+  }, []);
+
+  useEffect(() => {
+    const onStorageFull = () =>
+      toast.error("Spazio locale esaurito: avatar o item recenti non sono stati salvati.");
+    window.addEventListener("ceh-storage-full", onStorageFull);
+    return () => window.removeEventListener("ceh-storage-full", onStorageFull);
   }, []);
 
   const visibleCats = CATEGORIES.filter((c) => moonlight || !c.second);
@@ -255,6 +297,65 @@ export default function WolvesvillePage() {
       }),
     [skinPacks, typeOfId, itemMap],
   );
+  const sourceByItem = useMemo(() => {
+    const sources: Record<string, string[]> = {};
+    for (const { pack, packSlots, label } of resolvedPacks) {
+      const sourceType =
+        pack.source === "SET"
+          ? "Set"
+          : pack.source === "COLLECTION"
+            ? "Collezione"
+            : "Carta ruolo / bundle";
+      const source = `${label} · ${sourceType}`;
+      const ids = new Set([
+        ...Object.values(packSlots).filter((id): id is string => Boolean(id)),
+        ...pack.itemIds,
+      ]);
+      for (const id of ids) {
+        sources[id] = [...(sources[id] ?? []), source];
+      }
+    }
+    return sources;
+  }, [resolvedPacks]);
+  const originOfItem = useCallback(
+    (item: AnyItem) => {
+      const packSources = sourceByItem[item.id];
+      if (packSources?.length) return packSources.join(", ");
+      const event = eventLabel(item.event);
+      if (event) return event;
+      const originKey = originsOf(item, tags[item.id])[0];
+      const origin = ORIGINS.find(({ key }) => key === originKey)?.label;
+      return origin && originKey !== "miscellaneous"
+        ? `${origin} · dettaglio non disponibile`
+        : "Origine non specificata nel catalogo";
+    },
+    [sourceByItem, tags],
+  );
+  const equippedOriginItems = useMemo(
+    () =>
+      WOV_SLOTS.flatMap((slot) => {
+        if (slot.type === "BODY_PAINT") return [];
+        const id = slots[slot.key];
+        const item = id ? itemMap[id] : undefined;
+        return item ? [{ slotKey: slot.key, slotLabel: slot.label, item }] : [];
+      }),
+    [slots, itemMap],
+  );
+  const selectedProvenanceItem =
+    equippedOriginItems.find(({ slotKey }) => slotKey === selectedProvenanceSlot) ??
+    equippedOriginItems[0];
+  const provenancePacks = useMemo(() => {
+    if (!selectedProvenanceItem) return [];
+    const id = selectedProvenanceItem.item.id;
+    return resolvedPacks.filter(
+      ({ pack, packSlots }) =>
+        Object.values(packSlots).includes(id) || pack.itemIds.includes(id),
+    );
+  }, [resolvedPacks, selectedProvenanceItem]);
+  const activeProvenancePack =
+    provenancePacks.find(
+      ({ pack }) => `${pack.source}:${pack.id}` === selectedProvenancePack,
+    ) ?? provenancePacks[0];
   const selectedColorIds = useMemo(
     () => new Set(selectedColor ? colorIndex[selectedColor] ?? [] : []),
     [colorIndex, selectedColor],
@@ -319,6 +420,13 @@ export default function WolvesvillePage() {
       // scelto dall'utente non viene riapplicato dopo un aggiornamento del catalogo.
       if (!defaultsApplied.current) {
         defaultsApplied.current = true;
+        let migrateLegacyShirt = false;
+        try {
+          migrateLegacyShirt =
+            window.localStorage.getItem(AVATAR_DEFAULTS_MIGRATION_KEY) !== "1";
+        } catch (error) {
+          console.error("Errore nel controllare la migrazione dell'avatar:", error);
+        }
         const known = new Set<string>([
           ...CUSTOM_ITEMS.map((i) => i.id),
           ...catalog.items.map((i) => i.id),
@@ -326,6 +434,9 @@ export default function WolvesvillePage() {
         ]);
         setSlots((prev) => {
           const next = { ...prev };
+          if (migrateLegacyShirt && next.shirtId === LEGACY_DEFAULT_SHIRT_ID) {
+            next.shirtId = null;
+          }
           for (const [slot, id] of Object.entries(DEFAULT_AVATAR)) {
             if (!next[slot] && known.has(id)) next[slot] = id;
           }
@@ -338,6 +449,13 @@ export default function WolvesvillePage() {
           }
           return next;
         });
+        if (migrateLegacyShirt) {
+          try {
+            window.localStorage.setItem(AVATAR_DEFAULTS_MIGRATION_KEY, "1");
+          } catch (error) {
+            console.error("Errore nel salvare la migrazione dell'avatar:", error);
+          }
+        }
       }
     } catch (error) {
       setDataError(error instanceof Error ? error.message : "Errore sconosciuto");
@@ -356,7 +474,9 @@ export default function WolvesvillePage() {
   );
 
   const categoryItems = useMemo<AnyItem[]>(() => {
-    if (activeCategory.isSkinPack) return [] as AnyItem[];
+    if (activeCategory.isSkinPack || activeCategory.isSaved || activeCategory.isOrigin) {
+      return [] as AnyItem[];
+    }
 
     let base: AnyItem[] = activeCategory.isBodyPaint
       ? bodyPaints
@@ -388,6 +508,24 @@ export default function WolvesvillePage() {
     return [...base].sort((a, b) => rankOf(a) - rankOf(b));
   }, [activeCategory, bodyPaints, items, search, filtersActive, passesFilters, rankOf, tags]);
 
+  const visibleRecentItems = useMemo(
+    () =>
+      recentItems
+        .filter((entry) => {
+          const item = itemMap[entry.id];
+          if (!item) return false;
+          const q = search.trim().toLowerCase();
+          return (
+            !q ||
+            itemTitle(item).toLowerCase().includes(q) ||
+            item.id.toLowerCase().includes(q)
+          );
+        })
+        .slice()
+        .reverse(),
+    [recentItems, itemMap, search],
+  );
+
   const categorySkinPacks = useMemo(() => {
     if (!activeCategory.isSkinPack) return [];
     const q = search.trim().toLowerCase();
@@ -411,6 +549,48 @@ export default function WolvesvillePage() {
     );
   }, [activeCategory, search, resolvedPacks, filtersActive, passesFilters]);
 
+  const applySlots = (
+    nextValue: WovAvatarSlots | ((previous: WovAvatarSlots) => WovAvatarSlots),
+    restoredId?: string,
+  ) => {
+    const previous = slotsRef.current;
+    const next = typeof nextValue === "function" ? nextValue(previous) : nextValue;
+    const nextIds = new Set(Object.values(next).filter((id): id is string => Boolean(id)));
+    const removed: RemovedAvatarItem[] = [];
+    const seen = new Set<string>();
+    for (const [slotKey, id] of Object.entries(previous)) {
+      if (id && !nextIds.has(id) && !seen.has(id)) {
+        removed.push({ id, slotKey, savedAt: Date.now() });
+        seen.add(id);
+      }
+    }
+
+    slotsRef.current = next;
+    setSlots(next);
+    if (removed.length || restoredId) {
+      setRecentItems((previousItems) => {
+        let updated = restoredId
+          ? previousItems.filter((entry) => entry.id !== restoredId)
+          : previousItems;
+        for (const entry of removed) {
+          updated = updated.filter((saved) => saved.id !== entry.id);
+          updated.push(entry);
+        }
+        return updated.slice(-100);
+      });
+    }
+  };
+
+  const restoreRecentItem = (entry: RemovedAvatarItem) => {
+    if (Object.values(slotsRef.current).includes(entry.id)) {
+      setRecentItems((previous) => previous.filter((saved) => saved.id !== entry.id));
+      toast.info("Questo item è già equipaggiato.");
+      return;
+    }
+    applySlots({ ...slotsRef.current, [entry.slotKey]: entry.id }, entry.id);
+    toast.success("Item ripristinato");
+  };
+
   const equipSkinPack = (pack: WovSkinPack, packSlots: WovAvatarSlots, label: string) => {
     if (!Object.values(packSlots).some(Boolean)) {
       toast.error(`"${label}": nessun item riconosciuto in questo pacchetto`);
@@ -418,13 +598,12 @@ export default function WolvesvillePage() {
     }
     // Una skin completa SOSTITUISCE tutto l'abbigliamento (come nel gioco); il body paint
     // attuale resta se il pacchetto non ne porta uno suo.
-    setSlots((prev) => {
-      const next: WovAvatarSlots = {};
-      for (const def of WOV_SLOTS) next[def.key] = null;
-      next.bodyPaintId = prev.bodyPaintId ?? null;
-      for (const [key, id] of Object.entries(packSlots)) if (id) next[key] = id;
-      return next;
-    });
+    const currentSlots = slotsRef.current;
+    const next: WovAvatarSlots = {};
+    for (const def of WOV_SLOTS) next[def.key] = null;
+    next.bodyPaintId = currentSlots.bodyPaintId ?? null;
+    for (const [key, id] of Object.entries(packSlots)) if (id) next[key] = id;
+    applySlots(next);
     toast.success(`Equipaggiato ${label}`);
   };
 
@@ -452,41 +631,40 @@ export default function WolvesvillePage() {
   }, [items, itemType, rarity, search, filtersActive, passesFilters, rankOf, tags]);
 
   const equipItem = (item: AnyItem) => {
-    if ("type" in item) {
-      const slot = WOV_SLOTS.find((s) => s.type === item.type);
-      if (slot) {
-        setSlots((prev) => ({
-          ...prev,
-          [slot.key]: prev[slot.key] === item.id ? null : item.id,
-        }));
-      }
+    const type = "type" in item ? item.type : "BODY_PAINT";
+    const slot = WOV_SLOTS.find((s) => s.type === type);
+    if (slot) {
+      const current = slotsRef.current;
+      applySlots({
+        ...current,
+        [slot.key]: current[slot.key] === item.id ? null : item.id,
+      });
     }
   };
 
   const equipInCategory = (category: Category, item: AnyItem) => {
     if (!category.slotKey) return;
-    setSlots((prev) => ({
-      ...prev,
-      [category.slotKey!]: prev[category.slotKey!] === item.id ? null : item.id,
-    }));
+    const current = slotsRef.current;
+    applySlots({
+      ...current,
+      [category.slotKey]: current[category.slotKey] === item.id ? null : item.id,
+    });
   };
 
   const clearSlot = (slotKey?: string) => {
     if (!slotKey) return;
-    setSlots((prev) => ({ ...prev, [slotKey]: null }));
+    applySlots({ ...slotsRef.current, [slotKey]: null });
   };
 
   const toggleMoonlight = (enabled: boolean) => {
     setMoonlight(enabled);
 
     if (!enabled) {
-      setSlots((prev) => {
-        const next = { ...prev };
-        for (const key of Object.keys(next)) {
-          if (key.endsWith("2")) next[key] = null;
-        }
-        return next;
-      });
+      const next = { ...slotsRef.current };
+      for (const key of Object.keys(next)) {
+        if (key.endsWith("2")) next[key] = null;
+      }
+      applySlots(next);
     }
   };
 
@@ -821,21 +999,51 @@ export default function WolvesvillePage() {
                       setCat(category.key);
                       setSearch("");
                     }}
-                    aria-label={category.key}
+                    aria-label={
+                      category.isSaved
+                        ? `Item rimossi (${recentItems.length}/100)`
+                        : category.isOrigin
+                          ? "Origine degli item"
+                          : category.key
+                    }
+                    title={
+                      category.isSaved
+                        ? `Item rimossi (${recentItems.length}/100)`
+                        : category.isOrigin
+                          ? "Origine degli item"
+                          : category.key
+                    }
                     className="relative flex h-8 min-w-8 flex-1 items-center justify-center sm:h-9 sm:min-w-9"
                   >
-                    <img
-                      src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/wov-icons/${category.icon}`}
-                      alt=""
-                      className={`h-4 w-auto max-w-7 object-contain sm:h-5 transition ${
-                        cat === category.key
-                          ? "opacity-100 brightness-150"
-                          : "opacity-40"
-                      }`}
-                    />
+                    {category.isSaved ? (
+                      <Archive
+                        size={18}
+                        className={cat === category.key ? "text-[var(--wov-text)]" : "text-[var(--wov-muted)]"}
+                      />
+                    ) : category.isOrigin ? (
+                      <Info
+                        size={18}
+                        className={cat === category.key ? "text-[var(--wov-text)]" : "text-[var(--wov-muted)]"}
+                      />
+                    ) : (
+                      <img
+                        src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/wov-icons/${category.icon}`}
+                        alt=""
+                        className={`h-4 w-auto max-w-7 object-contain sm:h-5 transition ${
+                          cat === category.key
+                            ? "opacity-100 brightness-150"
+                            : "opacity-40"
+                        }`}
+                      />
+                    )}
                     {category.second && (
                       <span className="absolute right-0 top-0 rounded-full bg-[var(--wov-accent)] px-1 text-[7px] font-bold">
                         2°
+                      </span>
+                    )}
+                    {category.isSaved && recentItems.length > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 rounded-full bg-[var(--wov-accent)] px-1 text-[8px] font-bold text-white">
+                        {recentItems.length}
                       </span>
                     )}
                   </button>
@@ -843,7 +1051,173 @@ export default function WolvesvillePage() {
               </div>
 
               <div className="wov-scroll flex-1 overflow-y-auto p-1">
-                {activeCategory.isSkinPack ? (
+                {activeCategory.isSaved ? (
+                  <>
+                    <p className="mb-2 text-center text-[10px] text-[var(--wov-muted)]">
+                      Item tolti più di recente · {recentItems.length}/100 salvati
+                    </p>
+                    <div className={`grid gap-1 sm:gap-1.5 sm:grid-cols-6 md:grid-cols-7 xl:grid-cols-9 ${gridCols === 3 ? "grid-cols-3" : gridCols === 5 ? "grid-cols-5" : gridCols === 6 ? "grid-cols-6" : "grid-cols-4"}`}>
+                      {visibleRecentItems.map((entry) => {
+                        const item = itemMap[entry.id];
+                        if (!item) return null;
+                        const slotLabel =
+                          WOV_SLOTS.find((slot) => slot.key === entry.slotKey)?.label ??
+                          "Item";
+                        return (
+                          <button
+                            key={`${entry.id}-${entry.savedAt}`}
+                            type="button"
+                            onClick={() => restoreRecentItem(entry)}
+                            title={`${itemTitle(item)} · clicca per ripristinare in ${slotLabel}`}
+                            className="relative flex aspect-[86/68] flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-[var(--wov-tile-border)] bg-[var(--wov-tile)] p-1.5 hover:brightness-125"
+                          >
+                            <StoreIcon
+                              src={item.imageUrl}
+                              alt={itemTitle(item)}
+                              className="h-full min-h-0 w-full flex-1 object-contain"
+                            />
+                            <span className="w-full truncate text-center text-[8px] text-[var(--wov-muted)]">
+                              {slotLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {visibleRecentItems.length === 0 && (
+                      <p className="p-8 text-center text-xs text-[var(--wov-muted)]">
+                        {recentItems.length ? "Nessun item corrisponde alla ricerca." : "Gli item rimossi verranno salvati qui."}
+                      </p>
+                    )}
+                  </>
+                ) : activeCategory.isOrigin ? (
+                  <div className="grid min-h-full gap-3 p-2 md:grid-cols-[minmax(190px,0.8fr)_minmax(230px,1.2fr)]">
+                    <section className="min-w-0">
+                      <p className="mb-2 text-center text-[10px] text-[var(--wov-muted)]">
+                        Item attualmente indossati · {equippedOriginItems.length}
+                      </p>
+                      <div className="flex flex-col gap-1">
+                        {equippedOriginItems.map(({ slotKey, slotLabel, item }) => {
+                          const selected = selectedProvenanceItem?.slotKey === slotKey;
+                          return (
+                            <button
+                              key={slotKey}
+                              type="button"
+                              onClick={() => {
+                                setSelectedProvenanceSlot(slotKey);
+                                setSelectedProvenancePack(null);
+                              }}
+                              title={`${itemTitle(item)} · ${originOfItem(item)}`}
+                              className={`flex min-w-0 items-center gap-2 rounded-md border p-1.5 text-left transition ${
+                                selected
+                                  ? "border-[var(--wov-accent)] bg-[var(--wov-panel-2)]"
+                                  : "border-[var(--wov-tile-border)] bg-[var(--wov-tile)] hover:brightness-125"
+                              }`}
+                            >
+                              <span className="h-10 w-10 shrink-0 rounded bg-black/10 p-1">
+                                <StoreIcon
+                                  src={item.imageUrl}
+                                  alt={itemTitle(item)}
+                                  className="h-full w-full object-contain"
+                                />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[11px] font-semibold">
+                                  {itemTitle(item)}
+                                </span>
+                                <span className="block truncate text-[9px] text-[var(--wov-muted)]">
+                                  {slotLabel}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {equippedOriginItems.length === 0 && (
+                        <p className="p-5 text-center text-xs text-[var(--wov-muted)]">
+                          Non ci sono item equipaggiati da mostrare.
+                        </p>
+                      )}
+                    </section>
+
+                    <section className="flex min-h-64 min-w-0 flex-col rounded-lg border border-[var(--wov-tile-border)] bg-[var(--wov-tile)] p-2">
+                      {selectedProvenanceItem ? (
+                        <>
+                          <div className="mb-2 text-center">
+                            <p className="truncate text-xs font-bold">
+                              {activeProvenancePack?.label ?? itemTitle(selectedProvenanceItem.item)}
+                            </p>
+                            <p className="truncate text-[10px] text-[var(--wov-muted)]">
+                              {activeProvenancePack
+                                ? `${activeProvenancePack.pack.source === "SET" ? "Set" : activeProvenancePack.pack.source === "COLLECTION" ? "Collezione" : "Bundle / carta ruolo"} · ${itemTitle(selectedProvenanceItem.item)}`
+                                : originOfItem(selectedProvenanceItem.item)}
+                            </p>
+                          </div>
+
+                          {provenancePacks.length > 1 && (
+                            <div className="mb-2 flex gap-1 overflow-x-auto">
+                              {provenancePacks.map(({ pack, label }) => {
+                                const key = `${pack.source}:${pack.id}`;
+                                const selected =
+                                  (activeProvenancePack?.pack.source === pack.source &&
+                                    activeProvenancePack.pack.id === pack.id);
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => setSelectedProvenancePack(key)}
+                                    className={`shrink-0 rounded px-2 py-1 text-[9px] ${
+                                      selected
+                                        ? "bg-[var(--wov-accent)] text-white"
+                                        : "bg-[var(--wov-panel-2)] text-[var(--wov-muted)]"
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className="relative min-h-48 flex-1 overflow-hidden rounded-md bg-[var(--wov-panel-2)]">
+                            {activeProvenancePack?.pack.previewImageUrl ? (
+                              <StoreIcon
+                                src={activeProvenancePack.pack.previewImageUrl}
+                                alt={activeProvenancePack.label}
+                                className="absolute inset-0 h-full w-full object-contain p-2"
+                              />
+                            ) : (
+                              <PackThumb
+                                slots={
+                                  activeProvenancePack
+                                    ? {
+                                        bodyPaintId:
+                                          activeProvenancePack.packSlots.bodyPaintId ??
+                                          slots.bodyPaintId ??
+                                          null,
+                                        ...activeProvenancePack.packSlots,
+                                      }
+                                    : slots
+                                }
+                                itemUrl={itemUrlOf}
+                                paintUrl={paintUrlOf}
+                                calibration={calibration}
+                              />
+                            )}
+                          </div>
+                          <p className="mt-2 text-center text-[9px] text-[var(--wov-muted)]">
+                            {activeProvenancePack
+                              ? "Anteprima del set o bundle collegato all’item."
+                              : "Nessuna immagine di set o bundle trovata: mostrato l’avatar attuale."}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="m-auto p-5 text-center text-xs text-[var(--wov-muted)]">
+                          Equipaggia un item per visualizzarne la provenienza.
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                ) : activeCategory.isSkinPack ? (
                   <>
                     {loadingData && skinPacks.length === 0 ? (
                       <div className="flex min-h-32 items-center justify-center text-xs text-[var(--wov-muted)]">

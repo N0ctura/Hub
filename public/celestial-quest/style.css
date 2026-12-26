@@ -304,7 +304,7 @@ footer { padding: 20px; color: #d0c8b3; font-size: 11px; letter-spacing: 1px; te
 #pawns input:focus-visible + img { outline: 2px solid #bd713d; outline-offset: 2px; }
 .pawn-picker {
   display: grid;
-  grid-template-columns: repeat(8, minmax(38px, 1fr));
+  grid-template-columns: repeat(8, minmax(32px, 1fr));
   gap: 5px;
   margin-top: 5px;
   max-height: 230px;
@@ -350,6 +350,28 @@ footer { padding: 20px; color: #d0c8b3; font-size: 11px; letter-spacing: 1px; te
   filter: grayscale(1);
   opacity: .38;
 }
+.room-preview {
+  margin: 13px 0;
+  padding: 11px;
+  border: 1px solid #78936d;
+  background: #dce5cc;
+  color: #263d36;
+}
+.room-preview p {
+  margin: 5px 0 9px;
+  font-size: 12px;
+}
+.room-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.room-roster span {
+  padding: 3px 7px;
+  border: 1px solid #a69b7d;
+  background: #f5efdf;
+  font-size: 11px;
+}
 .board .pawn-name {
   fill: #1c3032;
   font: 750 13px system-ui, sans-serif;
@@ -386,4 +408,5 @@ img.token.mine { outline: 2px solid #bb853c; }
   .panel { padding: 14px; }
   .dicearea { gap: 7px; }
   .dice { width: 42px; }
+  .pawn-picker { grid-template-columns: repeat(6, minmax(32px, 1fr)); }
 }

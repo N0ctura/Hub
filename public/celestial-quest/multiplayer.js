@@ -56,6 +56,8 @@ let noticeTimer = 0;
 let polling = false;
 let connectionError = false;
 let occupiedPawns = new Set();
+let roomPreview = null;
+let roomPreviewRequest = 0;
 
 function notice(message) {
   $("notice").textContent = message;
@@ -136,19 +138,19 @@ async function createRoom(event) {
 async function joinRoom(event) {
   event.preventDefault();
   const button = $("joinForm").querySelector('button[type="submit"]');
-  const code = $("roomCodeInput").value.trim().toUpperCase();
-  if (!/^[A-F0-9]{6}$/.test(code)) {
-    notice("Inserisci un codice stanza valido di 6 caratteri.");
-    return;
-  }
+  if (!roomPreview) return;
+  const code = roomPreview.code;
   button.disabled = true;
   try {
+    const formData = new FormData(event.currentTarget);
+    const pawn = formData.get("pawn");
+    if (pawn === null) throw new Error("Scegli una pedina disponibile.");
     const result = await request(`/api/room/${code}/join`, {
       method: "POST",
       body: {
         name: $("nickname").value,
-        team: new FormData(event.currentTarget).get("team"),
-        pawn: Number(new FormData(event.currentTarget).get("pawn")),
+        team: formData.get("team"),
+        pawn: Number(pawn),
       },
     });
     session = { roomCode: code, token: result.token };
@@ -161,6 +163,48 @@ async function joinRoom(event) {
     setConnection(false);
   } finally {
     button.disabled = false;
+  }
+}
+
+async function connectToRoom(event) {
+  event?.preventDefault();
+  const button = $("roomCodeForm").querySelector('button[type="submit"]');
+  const code = $("roomCodeInput").value.trim().toUpperCase();
+  if (!/^[A-F0-9]{6}$/.test(code)) {
+    notice("Inserisci un codice stanza valido di 6 caratteri.");
+    return;
+  }
+
+  button.disabled = true;
+  const requestId = ++roomPreviewRequest;
+  try {
+    const preview = await request(`/api/room/${code}`);
+    if (requestId !== roomPreviewRequest || $("roomCodeInput").value.trim().toUpperCase() !== code) return;
+    if (preview.status !== "lobby") throw new Error("Questa partita è già iniziata e non accetta nuovi giocatori.");
+    if (preview.players.length >= 32) throw new Error("La stanza è piena.");
+
+    roomPreview = preview;
+    occupiedPawns = new Set(preview.players.map((player) => player.pawn));
+    $("roomPreview").innerHTML = `<strong>Connesso alla stanza ${escapeHtml(preview.code)}</strong><p>${preview.players.length} partecipanti. Ora scegli il tuo nickname, la fazione e una pedina libera.</p><div class="room-roster">${preview.players.length
+      ? preview.players.map((player) => `<span>${escapeHtml(player.name)} · ${teamName(player.team)}</span>`).join("")
+      : "<span>Sei il primo a entrare nella stanza.</span>"}</div>`;
+    $("roomPreview").hidden = false;
+    $("joinForm").hidden = false;
+    renderPawnPicker();
+    $("nickname").focus();
+    connectionError = false;
+    setConnection(true);
+  } catch (error) {
+    if (requestId === roomPreviewRequest) {
+      roomPreview = null;
+      occupiedPawns = new Set();
+      $("roomPreview").hidden = true;
+      $("joinForm").hidden = true;
+      renderPawnPicker();
+      notice(error.message);
+    }
+  } finally {
+    if (requestId === roomPreviewRequest) button.disabled = false;
   }
 }
 
@@ -421,34 +465,51 @@ function renderPawnPicker() {
 }
 
 async function refreshOccupiedPawns() {
-  const code = $("roomCodeInput").value.trim().toUpperCase();
-  if (!/^[A-F0-9]{6}$/.test(code)) {
-    occupiedPawns = new Set();
-    renderPawnPicker();
-    return;
-  }
+  if (!roomPreview) return;
+  const code = roomPreview.code;
   try {
     const preview = await request(`/api/room/${code}`);
+    if (roomPreview?.code !== code) return;
+    if (preview.status !== "lobby") {
+      roomPreview = null;
+      $("joinForm").hidden = true;
+      $("roomPreview").hidden = true;
+      notice("La partita è iniziata: non puoi più unirti.");
+      return;
+    }
+    roomPreview = preview;
     occupiedPawns = new Set(preview.players.map((player) => player.pawn));
   } catch {
-    occupiedPawns = new Set();
+    return;
   }
   renderPawnPicker();
+  $("roomPreview").innerHTML = `<strong>Connesso alla stanza ${escapeHtml(preview.code)}</strong><p>${preview.players.length} partecipanti. Ora scegli il tuo nickname, la fazione e una pedina libera.</p><div class="room-roster">${preview.players.length
+    ? preview.players.map((player) => `<span>${escapeHtml(player.name)} · ${teamName(player.team)}</span>`).join("")
+    : "<span>Sei il primo a entrare nella stanza.</span>"}</div>`;
 }
 
 async function initialize() {
   initializePawnOptions();
   $("createForm").addEventListener("submit", createRoom);
+  $("roomCodeForm").addEventListener("submit", connectToRoom);
   $("joinForm").addEventListener("submit", joinRoom);
   $("roomCodeInput").addEventListener("input", () => {
-    clearTimeout(initialize.roomPreviewTimer);
-    initialize.roomPreviewTimer = setTimeout(refreshOccupiedPawns, 350);
+    roomPreviewRequest++;
+    roomPreview = null;
+    occupiedPawns = new Set();
+    $("roomCodeForm").querySelector('button[type="submit"]').disabled = false;
+    $("roomPreview").hidden = true;
+    $("joinForm").hidden = true;
+    renderPawnPicker();
   });
   $("roll").addEventListener("click", () => action("roll", { deadline: state?.deadline }));
   $("copyInvite").addEventListener("click", copyInvite);
   $("leave").addEventListener("click", leaveRoom);
   const requestedRoom = new URLSearchParams(window.location.search).get("room")?.toUpperCase();
-  if (requestedRoom && /^[A-F0-9]{6}$/.test(requestedRoom)) $("roomCodeInput").value = requestedRoom;
+  if (requestedRoom && /^[A-F0-9]{6}$/.test(requestedRoom)) {
+    $("roomCodeInput").value = requestedRoom;
+    await connectToRoom();
+  }
 
   const savedSession = sessionStorage.getItem(SESSION_KEY);
   if (savedSession) {
@@ -479,3 +540,4 @@ async function initialize() {
 initialize();
 setInterval(timer, 150);
 setInterval(pollState, 1000);
+setInterval(refreshOccupiedPawns, 3000);

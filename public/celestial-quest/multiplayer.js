@@ -55,6 +55,7 @@ let clockOffset = 0;
 let noticeTimer = 0;
 let polling = false;
 let connectionError = false;
+let occupiedPawns = new Set();
 
 function notice(message) {
   $("notice").textContent = message;
@@ -147,7 +148,7 @@ async function joinRoom(event) {
       body: {
         name: $("nickname").value,
         team: new FormData(event.currentTarget).get("team"),
-        pawn: Number($("pawnSelect").value),
+        pawn: Number(new FormData(event.currentTarget).get("pawn")),
       },
     });
     session = { roomCode: code, token: result.token };
@@ -231,7 +232,8 @@ function drawBoard(currentState) {
     occupants.forEach((player, occupantIndex) => {
       const px = x + (occupantIndex % columns - (Math.min(count, columns) - 1) / 2) * size;
       const py = y + (Math.floor(occupantIndex / columns) - (Math.ceil(count / columns) - 1) / 2) * size;
-      pawns += `<g><title>${escapeHtml(player.name)}</title><circle cx="${px}" cy="${py}" r="${size / 2}" fill="${player.team === "elfi" ? "#286748" : "#a44842"}" stroke="${player.id === currentState.me ? "#bd853c" : "#fff8e9"}" stroke-width="3"/><image href="img/pawn-${player.pawn}.png" x="${px - size * 0.4}" y="${py - size * 0.4}" width="${size * 0.8}" height="${size * 0.8}"/></g>`;
+      const visibleName = escapeHtml(player.name.length > 12 ? `${player.name.slice(0, 11)}…` : player.name);
+      pawns += `<g><title>${escapeHtml(player.name)}</title><text class="pawn-name" x="${px}" y="${py - size * 0.65}">${visibleName}</text><circle cx="${px}" cy="${py}" r="${size / 2}" fill="${player.team === "elfi" ? "#286748" : "#a44842"}" stroke="${player.id === currentState.me ? "#bd853c" : "#fff8e9"}" stroke-width="3"/><image href="img/pawn-${player.pawn}.png" x="${px - size * 0.4}" y="${py - size * 0.4}" width="${size * 0.8}" height="${size * 0.8}"/></g>`;
     });
   }
 
@@ -400,15 +402,48 @@ async function copyInvite() {
 }
 
 function initializePawnOptions() {
-  $("pawnSelect").innerHTML = Array.from({ length: 44 }, (_, index) =>
-    `<option value="${index}">Pedina ${index + 1}</option>`
-  ).join("");
+  renderPawnPicker();
+}
+
+function renderPawnPicker() {
+  const previousSelection = new FormData($("joinForm")).get("pawn");
+  let selected = previousSelection === null ? 0 : Number(previousSelection);
+  if (occupiedPawns.has(selected)) selected = Array.from({ length: 44 }, (_, index) => index)
+    .find((index) => !occupiedPawns.has(index)) ?? -1;
+
+  $("pawnPicker").innerHTML = Array.from({ length: 44 }, (_, index) => {
+    const taken = occupiedPawns.has(index);
+    return `<label class="pawn-option ${taken ? "is-taken" : ""}" title="${taken ? "Pedina già scelta" : `Pedina ${index + 1}`}">
+      <input type="radio" name="pawn" value="${index}" ${taken ? "disabled" : ""} ${selected === index ? "checked" : ""}>
+      <img src="img/pawn-${index}.png" alt="Pedina ${index + 1}">
+    </label>`;
+  }).join("");
+}
+
+async function refreshOccupiedPawns() {
+  const code = $("roomCodeInput").value.trim().toUpperCase();
+  if (!/^[A-F0-9]{6}$/.test(code)) {
+    occupiedPawns = new Set();
+    renderPawnPicker();
+    return;
+  }
+  try {
+    const preview = await request(`/api/room/${code}`);
+    occupiedPawns = new Set(preview.players.map((player) => player.pawn));
+  } catch {
+    occupiedPawns = new Set();
+  }
+  renderPawnPicker();
 }
 
 async function initialize() {
   initializePawnOptions();
   $("createForm").addEventListener("submit", createRoom);
   $("joinForm").addEventListener("submit", joinRoom);
+  $("roomCodeInput").addEventListener("input", () => {
+    clearTimeout(initialize.roomPreviewTimer);
+    initialize.roomPreviewTimer = setTimeout(refreshOccupiedPawns, 350);
+  });
   $("roll").addEventListener("click", () => action("roll", { deadline: state?.deadline }));
   $("copyInvite").addEventListener("click", copyInvite);
   $("leave").addEventListener("click", leaveRoom);

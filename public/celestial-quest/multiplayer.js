@@ -58,6 +58,10 @@ let connectionError = false;
 let occupiedPawns = new Set();
 let roomPreview = null;
 let roomPreviewRequest = 0;
+let lastBoardPositions = new Map();
+let diceAnimationTimer = 0;
+let audioContext = null;
+let soundEnabled = true;
 
 function notice(message) {
   $("notice").textContent = message;
@@ -111,6 +115,7 @@ function leaveRoom() {
 
 async function createRoom(event) {
   event.preventDefault();
+  activateAudio();
   const button = $("createRoom");
   button.disabled = true;
   try {
@@ -137,6 +142,7 @@ async function createRoom(event) {
 
 async function joinRoom(event) {
   event.preventDefault();
+  activateAudio();
   const button = $("joinForm").querySelector('button[type="submit"]');
   if (!roomPreview) return;
   const code = roomPreview.code;
@@ -168,6 +174,7 @@ async function joinRoom(event) {
 
 async function connectToRoom(event) {
   event?.preventDefault();
+  activateAudio();
   const button = $("roomCodeForm").querySelector('button[type="submit"]');
   const code = $("roomCodeInput").value.trim().toUpperCase();
   if (!/^[A-F0-9]{6}$/.test(code)) {
@@ -210,6 +217,7 @@ async function connectToRoom(event) {
 
 async function action(name, payload = {}) {
   if (!session) return;
+  activateAudio();
   try {
     const nextState = await request(`/api/room/${session.roomCode}/${name}`, {
       method: "POST",
@@ -226,6 +234,9 @@ async function action(name, payload = {}) {
 
 function update(nextState) {
   if (state && state.code === nextState.code && nextState.v < state.v) return;
+  const previousLogAt = state?.logs[0]?.at ?? 0;
+  const rolled = Boolean(state && nextState.logs.some((entry) =>
+    entry.at > previousLogAt && / lancia \d/.test(entry.s)));
   state = nextState;
   clockOffset = nextState.serverNow - Date.now();
   const { serverNow, ...visibleState } = nextState;
@@ -234,13 +245,19 @@ function update(nextState) {
     signature = nextSignature;
     render(nextState);
   }
+  if (rolled && nextState.dice !== null) animateDice(nextState.dice);
   timer();
+}
+
+function tileCenter(index) {
+  return index === 32 ? [500, 360] : boardSpot((boardCuts[index] + boardCuts[index + 1]) / 2);
 }
 
 function drawBoard(currentState) {
   let cells = "";
   let marks = "";
   let pawns = "";
+  const nextBoardPositions = new Map();
   const current = currentState.players.find((player) => player.id === currentState.turn);
 
   for (const tile of currentState.board) {
@@ -248,7 +265,7 @@ function drawBoard(currentState) {
     const finish = index === 32;
     const start = boardCuts[index];
     const end = boardCuts[index + 1];
-    const [x, y] = finish ? [500, 360] : boardSpot((start + end) / 2);
+    const [x, y] = tileCenter(index);
     const active = current?.pos === index && currentState.status === "playing";
     const attributes = `fill="${tileColors[tile.type] || tileColors.start}" stroke="${active ? "#874b32" : "#31443b"}" stroke-width="${active ? 9 : 5}" stroke-linejoin="round"`;
     const title = `<title>${index + 1}. ${escapeHtml(tile.name)}: ${escapeHtml(tileDescriptions[tile.type] || "")}</title>`;
@@ -276,12 +293,33 @@ function drawBoard(currentState) {
     occupants.forEach((player, occupantIndex) => {
       const px = x + (occupantIndex % columns - (Math.min(count, columns) - 1) / 2) * size;
       const py = y + (Math.floor(occupantIndex / columns) - (Math.ceil(count / columns) - 1) / 2) * size;
+      const previous = lastBoardPositions.get(player.id);
+      const previousPosition = previous?.position;
+      const isMoving = previousPosition !== undefined && previousPosition !== index
+        && currentState.status === "playing"
+        && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      nextBoardPositions.set(player.id, { position: index, x: px, y: py });
       const visibleName = escapeHtml(player.name.length > 12 ? `${player.name.slice(0, 11)}…` : player.name);
-      pawns += `<g><title>${escapeHtml(player.name)}</title><text class="pawn-name" x="${px}" y="${py - size * 0.65}">${visibleName}</text><circle cx="${px}" cy="${py}" r="${size / 2}" fill="${player.team === "elfi" ? "#286748" : "#a44842"}" stroke="${player.id === currentState.me ? "#bd853c" : "#fff8e9"}" stroke-width="3"/><image href="img/pawn-${player.pawn}.png" x="${px - size * 0.4}" y="${py - size * 0.4}" width="${size * 0.8}" height="${size * 0.8}"/></g>`;
+      const pawn = `<title>${escapeHtml(player.name)}</title><text class="pawn-name" x="0" y="${-size * 0.65}">${visibleName}</text><circle cx="0" cy="0" r="${size / 2}" fill="${player.team === "elfi" ? "#286748" : "#a44842"}" stroke="${player.id === currentState.me ? "#bd853c" : "#fff8e9"}" stroke-width="3"/><image href="img/pawn-${player.pawn}.png" x="${-size * 0.4}" y="${-size * 0.4}" width="${size * 0.8}" height="${size * 0.8}"/>`;
+      if (isMoving) {
+        const fromX = previous.x;
+        const fromY = previous.y;
+        const step = index > previousPosition ? 1 : -1;
+        let path = "M0 0";
+        for (let position = previousPosition + step; step > 0 ? position <= index : position >= index; position += step) {
+          const [stepX, stepY] = position === index ? [px, py] : tileCenter(position);
+          path += ` L${(stepX - fromX).toFixed(1)} ${(stepY - fromY).toFixed(1)}`;
+        }
+        const duration = Math.min(2.4, Math.max(0.45, Math.abs(index - previousPosition) * 0.16));
+        pawns += `<g class="pawn-moving" transform="translate(${fromX} ${fromY})">${pawn}<animateMotion path="${path}" dur="${duration}s" fill="freeze" calcMode="paced"/></g>`;
+      } else {
+        pawns += `<g transform="translate(${px} ${py})">${pawn}</g>`;
+      }
     });
   }
 
   $("board").innerHTML = `<svg viewBox="0 0 1000 720" role="img" aria-label="Tabellone a spirale"><g>${cells}</g><g class="marks">${marks}</g>${pawns}</svg>`;
+  lastBoardPositions = nextBoardPositions;
 }
 
 function render(currentState) {
@@ -321,6 +359,7 @@ function render(currentState) {
         : currentState.phase === "challenge" ? "Rispondi prima che scada il tempo."
           : "Il prossimo turno inizia tra poco.";
   $("dice").textContent = currentState.dice ? "⚀⚁⚂⚃⚄⚅"[currentState.dice - 1] : "⚄";
+  $("dice").setAttribute("aria-label", currentState.dice ? `Dado: ${currentState.dice}` : "Dado in attesa");
   $("roll").disabled = !(currentState.status === "playing" && !currentState.paused
     && currentState.phase === "roll" && currentState.me === currentState.turn);
   $("roll").textContent = currentState.me === currentState.turn ? "Lancia il dado" : "Attendi il tuo turno";
@@ -445,6 +484,73 @@ async function copyInvite() {
   }
 }
 
+function updateSoundToggle() {
+  const button = $("soundToggle");
+  button.textContent = soundEnabled ? "🔊 Audio" : "🔇 Audio";
+  button.setAttribute("aria-pressed", String(soundEnabled));
+  button.title = soundEnabled ? "Disattiva i suoni" : "Attiva i suoni";
+}
+
+function activateAudio() {
+  if (!soundEnabled || !window.AudioContext) return;
+  if (!audioContext) audioContext = new AudioContext();
+  if (audioContext.state === "suspended") {
+    audioContext.resume().catch(() => {
+      console.error("Attivazione audio non riuscita.");
+      notice("Audio non disponibile in questo browser.");
+      soundEnabled = false;
+      updateSoundToggle();
+    });
+  }
+}
+
+function playDiceTick() {
+  if (!soundEnabled || !audioContext || audioContext.state !== "running") return;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  const now = audioContext.currentTime;
+  oscillator.type = "triangle";
+  oscillator.frequency.setValueAtTime(620, now);
+  oscillator.frequency.exponentialRampToValueAtTime(240, now + 0.07);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.12, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now + 0.09);
+}
+
+function animateDice(finalValue) {
+  const dice = $("dice");
+  const faces = "⚀⚁⚂⚃⚄⚅";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  clearInterval(diceAnimationTimer);
+  dice.classList.remove("is-rolling");
+  dice.textContent = faces[finalValue - 1];
+  dice.setAttribute("aria-label", `Dado: ${finalValue}`);
+  if (reducedMotion) {
+    playDiceTick();
+    return;
+  }
+
+  void dice.offsetWidth;
+  dice.classList.add("is-rolling");
+  let ticks = 0;
+  diceAnimationTimer = setInterval(() => {
+    ticks += 1;
+    dice.textContent = faces[Math.floor(Math.random() * faces.length)];
+    playDiceTick();
+    if (ticks >= 9) {
+      clearInterval(diceAnimationTimer);
+      diceAnimationTimer = 0;
+      dice.textContent = faces[finalValue - 1];
+      dice.setAttribute("aria-label", `Dado: ${finalValue}`);
+      dice.classList.remove("is-rolling");
+    }
+  }, 85);
+}
+
 function initializePawnOptions() {
   renderPawnPicker();
 }
@@ -490,6 +596,7 @@ async function refreshOccupiedPawns() {
 
 async function initialize() {
   initializePawnOptions();
+  updateSoundToggle();
   $("createForm").addEventListener("submit", createRoom);
   $("roomCodeForm").addEventListener("submit", connectToRoom);
   $("joinForm").addEventListener("submit", joinRoom);
@@ -504,6 +611,11 @@ async function initialize() {
   });
   $("roll").addEventListener("click", () => action("roll", { deadline: state?.deadline }));
   $("copyInvite").addEventListener("click", copyInvite);
+  $("soundToggle").addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    updateSoundToggle();
+    if (soundEnabled) activateAudio();
+  });
   $("leave").addEventListener("click", leaveRoom);
   const requestedRoom = new URLSearchParams(window.location.search).get("room")?.toUpperCase();
   if (requestedRoom && /^[A-F0-9]{6}$/.test(requestedRoom)) {

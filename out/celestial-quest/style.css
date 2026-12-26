@@ -235,6 +235,16 @@ fieldset { margin: 0; padding: 0; border: 0; }
 .track div { height: 100%; width: 0; background: #b7733e; transition: width .2s linear; }
 .dicearea { display: flex; align-items: center; gap: 12px; }
 .dice { width: 54px; color: #435d47; font-size: 44px; line-height: 1; text-align: center; }
+.dice.is-rolling { animation: dice-roll .82s cubic-bezier(.3,.8,.3,1); }
+@keyframes dice-roll {
+  0% { transform: translateY(0) rotate(0) scale(1); }
+  18% { transform: translateY(-17px) rotate(110deg) scale(1.12); }
+  42% { transform: translateY(2px) rotate(250deg) scale(.94); }
+  66% { transform: translateY(-9px) rotate(410deg) scale(1.06); }
+  84% { transform: translateY(1px) rotate(520deg) scale(.98); }
+  100% { transform: translateY(0) rotate(620deg) scale(1); }
+}
+.board .pawn-moving { filter: drop-shadow(0 4px 4px #142b2699); }
 .dicearea button { flex: 1; }
 .challengebox { margin-top: 15px; padding-top: 13px; border-top: 1px solid #b5aa90; }
 .challengebox p { color: var(--ink); font-weight: 650; }
@@ -264,6 +274,7 @@ fieldset { margin: 0; padding: 0; border: 0; }
 .playerrow .renne { color: var(--ren); }
 .playerrow .points { color: #8d5d2b; font-weight: 800; }
 .mini { width: 24px; height: 24px; vertical-align: middle; }
+.roominfo #soundToggle[aria-pressed="false"] { opacity: .75; }
 .rules { margin-top: 16px; color: #40564b; }
 .rules summary { color: #6d4c2b; cursor: pointer; font-weight: 750; }
 .rules p { margin: 10px 0; }
@@ -409,4 +420,7 @@ img.token.mine { outline: 2px solid #bb853c; }
   .dicearea { gap: 7px; }
   .dice { width: 42px; }
   .pawn-picker { grid-template-columns: repeat(6, minmax(32px, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dice.is-rolling { animation: none; }
 }

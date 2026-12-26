@@ -81,6 +81,7 @@
         <div class="roominfo">
           <span>CODICE STANZA</span><strong id="roomCode">------</strong>
           <button id="copyInvite" class="secondary small" type="button">Copia invito</button>
+          <button id="soundToggle" class="secondary small" type="button" aria-pressed="true" title="Disattiva i suoni">🔊 Audio</button>
           <button id="leave" class="secondary small" type="button">Esci</button>
         </div>
       </div>
@@ -100,7 +101,7 @@
             <h3 id="turnTitle"></h3>
             <div id="turnDetail" class="muted"></div>
             <div class="timer"><span id="timerText">—</span><div class="track"><div id="timerBar"></div></div></div>
-            <div class="dicearea"><div id="dice" class="dice">⚄</div><button id="roll" class="primary" disabled>Lancia il dado</button></div>
+            <div class="dicearea"><div id="dice" class="dice" role="img" aria-label="Dado">⚄</div><button id="roll" class="primary" disabled>Lancia il dado</button></div>
             <div id="challenge"></div>
             <div id="result"></div>
           </section>

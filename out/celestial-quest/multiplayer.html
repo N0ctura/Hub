@@ -32,8 +32,12 @@
         <section class="panel">
           <div class="eyebrow">01 / ENTRA IN UNA STANZA</div>
           <h3>Unisciti alla partita</h3>
-          <form id="joinForm">
+          <form id="roomCodeForm">
             <label>Codice stanza<input id="roomCodeInput" required maxlength="6" placeholder="Es. A1B2C3" autocomplete="off"></label>
+            <button class="secondary" type="submit">Collegati alla stanza</button>
+          </form>
+          <div id="roomPreview" class="room-preview" hidden aria-live="polite"></div>
+          <form id="joinForm" hidden>
             <label>Nickname<input id="nickname" required maxlength="22" placeholder="Nome del giocatore" autocomplete="nickname"></label>
             <fieldset>
               <legend>Fazione</legend>
@@ -42,7 +46,10 @@
                 <label><input type="radio" name="team" value="renne"><span>🦌 Renne</span></label>
               </div>
             </fieldset>
-            <label>Pedina<select id="pawnSelect"></select></label>
+            <fieldset>
+              <legend>Pedina</legend>
+              <div id="pawnPicker" class="pawn-picker" aria-label="Scegli una pedina"></div>
+            </fieldset>
             <button class="secondary" type="submit">Entra nella stanza</button>
           </form>
           <p class="muted">Inserisci il codice che ti ha condiviso chi ospita la partita.</p>
@@ -122,6 +129,5 @@
     </section>
     <div id="notice" role="status" aria-live="polite"></div>
   </main>
-  <footer>✦ CELESTIAL ELYSIUM · La magia del Natale è nelle vostre mani.</footer>
 </body>
 </html>

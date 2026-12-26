@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d3836">
+  <title>Celestial Quest · La Conquista del Polo Nord</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="local-game.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top">
+    <a class="brand" href="./">
+      <span class="sigil">✧</span>
+      <span>CELESTIAL <b>ELYSIUM</b><small>IL REGNO DEL NORD</small></span>
+    </a>
+    <span id="connection" class="connection">● Partita locale</span>
+  </header>
+  <main>
+    <section id="home" class="home">
+      <div class="hero">
+        <div class="eyebrow">UN'AVVENTURA DI CELESTIAL ELYSIUM</div>
+        <div class="crest">✦</div>
+        <h1>Celestial Quest</h1>
+        <h2>La Conquista del Polo Nord</h2>
+        <p>La Stella Celeste si è infranta. Attraversa le terre del Nord, affronta le prove e raccogli i frammenti della sua magia. Solo una fazione potrà rivendicare il Trono.</p>
+        <div class="factions"><span>🧝 Elfi</span><i>VS</i><span>🦌 Renne</span></div>
+      </div>
+      <div class="entry">
+        <section class="panel">
+          <div class="eyebrow">01 / PREPARA I GIOCATORI</div>
+          <h3>Partecipanti</h3>
+          <p>Giocate a turno sullo stesso dispositivo. I nomi e la partita restano salvati in questo browser.</p>
+          <form id="joinForm">
+            <label>Nickname<input id="nickname" required maxlength="22" placeholder="Nome del giocatore" autocomplete="off"></label>
+            <fieldset>
+              <legend>Fazione</legend>
+              <div class="team-choice">
+                <label><input type="radio" name="team" value="elfi" checked><span>🧝 Elfi</span></label>
+                <label><input type="radio" name="team" value="renne"><span>🦌 Renne</span></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Pedina</legend>
+              <div id="pawns"></div>
+            </fieldset>
+            <button class="secondary" type="submit">Aggiungi partecipante</button>
+          </form>
+          <div id="localPlayers" aria-live="polite"></div>
+          <button id="resetRoster" class="textbutton" type="button">Svuota partecipanti</button>
+        </section>
+        <section class="panel">
+          <div class="eyebrow">02 / IMPOSTA LA PARTITA</div>
+          <h3>Il viaggio nel Nord</h3>
+          <p>La partita si svolge in locale: passa il dispositivo al giocatore indicato quando inizia il suo turno o una prova.</p>
+          <form id="createForm">
+            <div class="form-grid">
+              <label>Turno (sec.)<input id="rollSeconds" type="number" min="3" max="60" value="20" required></label>
+              <label>Prova (sec.)<input id="quizSeconds" type="number" min="5" max="90" value="30" required></label>
+              <label>Partita (min.)<input id="duration" type="number" min="5" max="180" value="90" required></label>
+            </div>
+            <button id="startLocal" class="primary" type="submit" disabled>Inizia partita</button>
+          </form>
+          <p class="muted">Serve almeno un giocatore per ciascuna fazione. Massimo 32 partecipanti.</p>
+        </section>
+      </div>
+    </section>
+
+    <section id="game" hidden>
+      <div class="gamehead">
+        <div>
+          <div class="eyebrow">CELESTIAL QUEST / LA CONQUISTA DEL POLO NORD</div>
+          <h1>Il regno del Nord</h1>
+          <div id="identity" class="muted"></div>
+        </div>
+        <div class="roominfo">
+          <span>PARTITA</span><strong id="roomCode">LOCALE</strong>
+          <button id="leave" class="secondary small" type="button">Nuova partita</button>
+        </div>
+      </div>
+      <div id="teams" class="teams"></div>
+      <div class="gamegrid">
+        <div class="boardwrap panel">
+          <div class="boardhead">
+            <div><div class="eyebrow">IL CAMMINO DELLA STELLA</div><h3>33 caselle · 8 territori</h3></div>
+            <span id="gameClock" class="muted"></span>
+          </div>
+          <div id="board" class="board" aria-label="Tabellone"></div>
+          <div id="legend" class="legend"></div>
+        </div>
+        <aside class="side">
+          <section class="panel turnpanel">
+            <div class="eyebrow" id="phaseLabel">IN ATTESA</div>
+            <h3 id="turnTitle"></h3>
+            <div id="turnDetail" class="muted"></div>
+            <div class="timer"><span id="timerText">—</span><div class="track"><div id="timerBar"></div></div></div>
+            <div class="dicearea"><div id="dice" class="dice">⚄</div><button id="roll" class="primary" disabled>Lancia il dado</button></div>
+            <div id="challenge"></div>
+            <div id="result"></div>
+          </section>
+          <section id="adminPanel" class="panel" hidden>
+            <div class="eyebrow">GESTIONE PARTITA LOCALE</div>
+            <h3>Comandi</h3>
+            <div id="adminButtons" class="adminbuttons"></div>
+            <div id="adjustments"></div>
+          </section>
+          <section class="panel logpanel">
+            <div class="eyebrow">CRONACHE DEL NORD</div>
+            <h3>Ultimi eventi</h3>
+            <div id="logs" class="logs"></div>
+          </section>
+        </aside>
+      </div>
+      <section class="panel standings">
+        <div class="eyebrow">CUSTODI DELLA STELLA</div>
+        <h3>Classifica individuale</h3>
+        <div id="players"></div>
+      </section>
+      <details class="panel rules">
+        <summary>Regolamento e tipi di casella</summary>
+        <div id="rulesText"></div>
+      </details>
+    </section>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </main>
+  <footer>✦ CELESTIAL ELYSIUM · La magia del Natale è nelle vostre mani.</footer>
+</body>
+</html>

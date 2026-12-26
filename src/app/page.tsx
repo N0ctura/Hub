@@ -35,6 +35,14 @@ const games = [
     href: "/gladiators",
     available: true,
   },
+  {
+    title: "Celestial Quest",
+    description: "Gioca online con amici da dispositivi diversi: crea una stanza e condividi il codice.",
+    icon: Gamepad2,
+    href: "/celestial-quest/multiplayer.html",
+    available: true,
+    staticPage: true,
+  },
 ];
 
 export default function HomePage() {
@@ -107,7 +115,14 @@ export default function HomePage() {
                 </div>
               );
 
-              return game.available ? (
+              return game.available && game.staticPage ? (
+                <a
+                  key={game.title}
+                  href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}${game.href}`}
+                >
+                  {content}
+                </a>
+              ) : game.available ? (
                 <Link key={game.title} href={game.href}>
                   {content}
                 </Link>

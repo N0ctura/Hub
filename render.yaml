@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: celestial-quest-hub-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm run celestial-quest:server
+    healthCheckPath: /api/health
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://n0ctura.github.io,http://localhost:3000,http://localhost:3001
+      - key: DATA_FILE
+        value: /tmp/celestial-quest-rooms.json

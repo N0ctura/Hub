@@ -42,3 +42,5 @@ hunger-games-complete.zip
 .venv/
 __pycache__/
 *.pyc
+/celestial-quest-rooms.json
+/celestial-quest-rooms.json.tmp

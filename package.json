@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "celestial-quest:server": "node celestial-quest-server.js",
     "lint": "next lint",
     "wov:catalog": "python scripts/update_wov_catalog.py"
   },
